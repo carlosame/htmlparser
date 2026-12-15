@@ -74,8 +74,8 @@ configurations {
 }
 
 dependencies {
-	implementation 'com.ibm.icu:icu4j:79.1'
-	implementation 'net.sourceforge.jchardet:jchardet:1.0'
+	compileOnly 'com.ibm.icu:icu4j:79.1'
+	compileOnly 'net.sourceforge.jchardet:jchardet:1.0'
 	translatorImplementation 'com.google.code.javaparser:javaparser:1.0.11'
 	testImplementation 'com.sdicons.jsontools:jsontools-core:1.7'
 	testImplementation 'org.junit.jupiter:junit-jupiter:5.14.5'
