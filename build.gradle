@@ -233,8 +233,8 @@ publishing {
 					developer {
 						id = 'hsivonen'
 						name = 'Henri Sivonen'
-						email = 'hsivonen@iki.fi'
-						url = 'http://hsivonen.iki.fi/'
+						email = 'hsivonen@hsivonen.fi'
+						url = 'https://hsivonen.fi/'
 						organization = 'Mozilla Foundation'
 						organizationUrl = 'https://www.mozilla.org/'
 					}
