@@ -7,3 +7,12 @@ dist
 target
 www
 tomcat
+
+# Intellij IDEA
+.idea/
+*.iml
+*.iws
+
+# Gradle
+**/.gradle
+**/build/

@@ -1,0 +1,303 @@
+/*
+
+ Copyright (c) 2021-2026, github.com/carlosame
+
+ Licensed under a BSD-style License. You can find the license here:
+ https://css4j.github.io/LICENSE.txt
+
+ */
+
+// SPDX-License-Identifier: BSD-2-Clause
+
+plugins {
+	id 'java-library'
+	id 'maven-publish'
+	id 'signing'
+}
+
+group = 'io.github.carlosame'
+
+description = 'htmlparser'
+
+version = '1.5-SNAPSHOT'
+
+ext {
+	isReleaseVersion = !version.endsWith("SNAPSHOT")
+	generatedJavaDir = "${buildDir}/generated/sources/hotspot"
+	tokenizerDir = 'nu/validator/htmlparser/impl'
+}
+
+sourceSets {
+	main {
+		java {
+			srcDirs = ['src', "${generatedJavaDir}"]
+			includes += ['**/*.java']
+			excludes += ['nu/validator/htmlparser/xom/']
+			// Exclude the non-generated Tokenizer from sources
+			def tkPath = project.file("src/${tokenizerDir}/Tokenizer.java")
+			exclude {
+				FileTreeElement elem -> elem.file.path.equals(tkPath.path)
+			}
+		}
+		resources {
+			srcDirs = ['src']
+			excludes += ['nu/validator/htmlparser/xom/',
+							'**/*.java', '**/*.html', '**/*.txt']
+		}
+	}
+	test {
+		java {
+			srcDirs = ['test-src']
+			includes += ['**/*.java']
+			excludes += ['nu/validator/htmlparser/test/XomTest.java',
+							'nu/validator/htmlparser/tools/XSLT4HTML5XOM.java']
+		}
+		resources {
+			srcDirs = ['test-src/test/resources']
+		}
+	}
+	translator {
+		java {
+			srcDirs = ['translator-src']
+			includes += ['**/ApplyHotSpotWorkaround.java']
+		}
+		resources {
+			srcDirs = ['translator-src']
+			excludes += ['**/*.java']
+		}
+	}
+}
+
+configurations {
+	translatorImplementation.extendsFrom implementation
+	translatorRuntimeOnly.extendsFrom runtimeOnly
+}
+
+dependencies {
+	implementation 'com.ibm.icu:icu4j:79.1'
+	implementation 'net.sourceforge.jchardet:jchardet:1.0'
+	translatorImplementation 'com.google.code.javaparser:javaparser:1.0.11'
+	testImplementation 'com.sdicons.jsontools:jsontools-core:1.7'
+	testImplementation 'org.junit.jupiter:junit-jupiter:5.14.5'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+repositories {
+	mavenCentral()
+}
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_1_8
+	withJavadocJar()
+	withSourcesJar()
+}
+
+jar {
+    manifest {
+        attributes('Automatic-Module-Name': 'nu.validator.htmlparser')
+    }
+}
+
+// Copy the tokenizer
+task copyTokenizer(type: Copy) {
+	description = 'Copy the tokenizer to a generated sources directory'
+	from "${projectDir}/src/${tokenizerDir}/Tokenizer.java"
+	into "${generatedJavaDir}/${tokenizerDir}"
+}
+
+sourcesJar.dependsOn copyTokenizer
+
+task applyHotspot(type: JavaExec) {
+	description = 'Apply Hotspot workaround'
+	dependsOn sourceSets.translator.runtimeClasspath, copyTokenizer
+
+	classpath = sourceSets.translator.runtimeClasspath
+	mainClass = 'nu.validator.htmlparser.generator.ApplyHotSpotWorkaround'
+
+	def source = "${generatedJavaDir}/${tokenizerDir}/Tokenizer.java"
+	def txtfile = "${projectDir}/src/${tokenizerDir}/HotSpotWorkaround.txt"
+
+	args source
+	args txtfile
+
+	jvmArgs '-Dfile.encoding=UTF-8'
+}
+
+tasks.compileJava {
+	dependsOn tasks.applyHotspot
+	excludes += ['module-info.java']
+	modularity.inferModulePath = false
+	options.release = 8
+}
+
+tasks.register('compileModuleInfo', JavaCompile) {
+	description = 'Compile module-info to Java 11 bytecode'
+	dependsOn tasks.compileJava
+	sourceCompatibility = JavaVersion.VERSION_11
+	targetCompatibility = JavaVersion.VERSION_11
+	source = sourceSets.main.java
+	classpath = sourceSets.main.compileClasspath
+	destinationDirectory = sourceSets.main.java.destinationDirectory
+	modularity.inferModulePath = true
+	includes = ['module-info.java']
+}
+
+classes.dependsOn compileModuleInfo
+
+// Check bytecode version, in case some other task screws it
+tasks.register('checkLegacyJava') {
+	description = 'Check that classes are Java 8 bytecode (except module-info)'
+	def classdir = sourceSets.main.output.classesDirs.files.stream().findAny().get()
+	def classfiles = fileTree(classdir).matching({it.exclude('module-info.class')}).files
+	doFirst() {
+		if (!classfiles.isEmpty()) {
+			def classfile = classfiles.stream().findAny().get()
+			if (classfile != null) {
+				def classbytes = classfile.bytes
+				def bcversion = classbytes[6] * 128 + classbytes[7]
+				if (bcversion != 52) {
+					throw new GradleException("Bytecode on " + classfile +
+							" is not valid Java 8. Version should be 52, instead is " + bcversion)
+				}
+			}
+		}
+	}
+}
+
+classes.finalizedBy checkLegacyJava
+
+tasks.register('translatorJar', Jar) {
+	description = 'Create a Jar for the translator sources'
+	dependsOn lineEndingConvCopy
+	archiveClassifier = 'translator'
+	from(sourceSets.translator.output)
+}
+
+tasks.register('lineEndingConvCopy', CRLFConvertCopy) {
+	description = 'Convert LICENSE.txt to Windows line endings'
+	from "$rootDir/LICENSE.txt"
+}
+
+tasks.register('cleanBuildSrc') {
+	description = 'Clean the buildSrc directory'
+	doLast {
+		delete("$rootDir/buildSrc/build")
+	}
+}
+
+tasks.named('clean') {
+	finalizedBy('cleanBuildSrc')
+}
+
+tasks.withType(JavaCompile) {
+	options.encoding = 'UTF-8'
+}
+
+tasks.withType(Javadoc) {
+	options.addStringOption('Xdoclint:none', '-quiet')
+	options.addStringOption('encoding', 'UTF-8')
+	options.addStringOption('charset', 'UTF-8')
+	options.links 'https://docs.oracle.com/en/java/javase/11/docs/api/'
+}
+
+tasks.withType(AbstractArchiveTask).configureEach {
+	// Reproducible build
+	preserveFileTimestamps = false
+	reproducibleFileOrder = true
+	// Copy license file
+	dependsOn lineEndingConvCopy
+	from ("$buildDir/tmp/crlf/LICENSE.txt") {
+		into 'META-INF'
+	}
+}
+
+publishing {
+	publications {
+		maven(MavenPublication) {
+			from(components.java)
+			pom {
+				description = 'The Validator.nu HTML Parser is an implementation of the HTML5 parsing algorithm in Java for applications.'
+				url = 'https://github.com/carlosame/htmlparser'
+				licenses {
+					license {
+						name = "MIT license"
+						url = "https://raw.githubusercontent.com/carlosame/htmlparser/refs/heads/main/LICENSE.txt"
+					}
+				}
+				scm {
+					connection = "scm:git:https://github.com/carlosame/htmlparser.git"
+					developerConnection = "scm:git:git://git@github.com:carlosame/htmlparser.git"
+					url = "https://github.com/carlosame/htmlparser"
+				}
+				developers {
+					developer {
+						id = 'hsivonen'
+						name = 'Henri Sivonen'
+						email = 'hsivonen@iki.fi'
+						url = 'http://hsivonen.iki.fi/'
+						organization = 'Mozilla Foundation'
+						organizationUrl = 'https://www.mozilla.org/'
+					}
+				}
+				issueManagement {
+					system = 'GitHub Issues'
+					url = 'https://github.com/validator/htmlparser/issues'
+				}
+			}
+		}
+	}
+
+	repositories {
+		maven {
+			name = 'mavenRepo'
+			/*
+			 * The following section applies to the 'publish' task:
+			 *
+			 * If you plan to deploy to a repository, please configure the
+			 * 'mavenReleaseRepoUrl' and/or 'mavenSnapshotRepoUrl' properties
+			 * (for example in GRADLE_USER_HOME/gradle.properties).
+			 *
+			 * Otherwise, Gradle shall create a 'build/repository' subdirectory
+			 * at ${rootDir} and deploy there.
+			 *
+			 * Properties 'mavenRepoUsername' and 'mavenRepoPassword' can also
+			 * be set (generally from command line).
+			 */
+			def releasesUrl
+			def snapshotsUrl
+			if (project.hasProperty('mavenReleaseRepoUrl') && project.mavenReleaseRepoUrl) {
+				releasesUrl = mavenReleaseRepoUrl
+			} else {
+				releasesUrl = "${rootDir}/build/repository/releases"
+			}
+			if (project.hasProperty('mavenSnapshotRepoUrl') && project.mavenSnapshotRepoUrl) {
+				snapshotsUrl = mavenSnapshotRepoUrl
+			} else {
+				snapshotsUrl = "${rootDir}/build/repository/snapshots"
+			}
+			url = isReleaseVersion ? releasesUrl : snapshotsUrl
+			if (project.hasProperty('mavenRepoUsername') &&
+					project.hasProperty('mavenRepoPassword')) {
+				credentials.username = mavenRepoUsername
+				credentials.password = mavenRepoPassword
+			}
+		}
+	}
+}
+
+signing {
+	required = { isReleaseVersion && gradle.taskGraph.hasTask("publish") }
+	def signingKeyId = findProperty('SIGNINGKEYID')
+	def signingPassword = findProperty('signingPassword')
+	def signingKey
+	if (System.env['ORG_GRADLE_PROJECT_SIGNINGKEY'] != null) {
+		signingKey = findProperty('SIGNINGKEY')
+	} else {
+		def signingKeyFile = findProperty('signingSecretKeyFile')
+		if (signingKeyFile != null) {
+			signingKey = file(signingKeyFile).getText()
+		}
+	}
+	useInMemoryPgpKeys(signingKeyId, signingKey, signingPassword)
+	sign publishing.publications.maven
+}
