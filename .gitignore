@@ -13,6 +13,8 @@ tomcat
 *.iml
 *.iws
 
+.openidea/
+
 # Gradle
 **/.gradle
 **/build/
